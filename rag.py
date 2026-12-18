@@ -290,6 +290,31 @@ def generate(question, hits, model):
     return ("\n".join(lines), [source]) if lines else (UNSUPPORTED, [])
 
 
+def search_hits(question, corpus="docs", retriever="bm25", refresh=False, retrieve_only=False):
+    if not question.strip():
+        return []
+    chunks = load_benchmark_corpus() if corpus == "benchmark" else list(load_corpus(refresh))
+    if not chunks:
+        return []
+    if retriever == "semantic":
+        from semantic import SemanticIndex
+
+        return SemanticIndex(chunks).search(question, min_score=0.55)
+    # Keep each prompt small, but allow BM25 to look beyond the first four
+    # lexical matches when they do not contain the answer.
+    return retrieve(question, chunks, limit=4 if retrieve_only else 12)
+
+
+def answer_question(question, corpus="docs", retriever="bm25", model="qwen2.5:3b", refresh=False):
+    hits = search_hits(question, corpus, retriever, refresh)
+    for start in range(0, len(hits), 4):
+        context = hits[start:start + 4]
+        answer, cited = generate(question, context, model)
+        if cited:
+            return answer, [(number, context[number - 1]) for number in cited]
+    return UNSUPPORTED, []
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("question", nargs="?", default="Почему Pod завис в Pending и что проверить?")
@@ -300,42 +325,19 @@ def main():
     parser.add_argument("--retriever", choices=["bm25", "semantic"], default="bm25")
     args = parser.parse_args()
 
-    if not args.question.strip():
-        print(UNSUPPORTED)
-        return
     try:
-        chunks = (
-            load_benchmark_corpus() if args.corpus == "benchmark"
-            else list(load_corpus(args.refresh))
-        )
-        if not chunks:
-            print(UNSUPPORTED)
-            return
-        if args.retriever == "semantic":
-            from semantic import SemanticIndex
-
-            hits = SemanticIndex(chunks).search(args.question, min_score=0.55)
-        else:
-            # Keep each prompt small, but allow BM25 to look beyond the first four
-            # lexical matches when they do not contain the answer.
-            hits = retrieve(args.question, chunks, limit=4 if args.retrieve_only else 12)
-        if not hits:
-            print(UNSUPPORTED)
-        elif args.retrieve_only:
+        if args.retrieve_only:
+            hits = search_hits(args.question, args.corpus, args.retriever, args.refresh, retrieve_only=True)
+            if not hits:
+                print(UNSUPPORTED)
             for number, chunk in enumerate(hits, 1):
                 print(f"[{number}] {chunk.title}\n{chunk.url}\n{chunk.text}\n")
         else:
-            answer, cited = UNSUPPORTED, []
-            for start in range(0, len(hits), 4):
-                context = hits[start:start + 4]
-                answer, cited = generate(args.question, context, args.model)
-                if cited:
-                    break
+            answer, sources = answer_question(args.question, args.corpus, args.retriever, args.model, args.refresh)
             print(answer)
-            if cited:
+            if sources:
                 print("\nИсточники")
-                for number in cited:
-                    chunk = context[number - 1]
+                for number, chunk in sources:
                     print(f"[{number}] {chunk.title} — {chunk.url}")
     except RuntimeError as error:
         parser.exit(1, f"{error}\n")

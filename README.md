@@ -10,7 +10,10 @@
 git clone https://github.com/sndlef/kubernetes-rag.git
 cd kubernetes-rag
 python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
+
+Проект использует стандартную библиотеку Python. Ollama устанавливается отдельно.
 
 Запустите локальный сервер в отдельном терминале, если Ollama ещё не запущена:
 
@@ -29,6 +32,14 @@ ollama pull qwen3-embedding:0.6b
 Данные и эмбеддинги автоматически кэшируются в `.cache/`.
 
 ## Запуск RAG
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 app.py
+```
+
+Откройте [http://127.0.0.1:8000](http://127.0.0.1:8000), введите вопрос и выберите метод поиска. Интерфейс использует корпус датасета `benchmark`.
+
+Запуск в терминале:
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 rag.py --corpus benchmark --retriever bm25

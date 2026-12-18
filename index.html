@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Kubernetes RAG</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            background: #f4f6f9;
+            color: #172433;
+            font: 16px/1.6 system-ui, sans-serif;
+        }
+        main { width: min(840px, calc(100% - 32px)); margin: 56px auto; }
+        h1 { font-size: clamp(30px, 5vw, 40px); line-height: 1.15; margin: 0 0 8px; }
+        header { margin-bottom: 28px; }
+        header p { color: #536274; margin: 0; }
+        form, section {
+            background: #fff;
+            padding: 26px;
+            border: 1px solid #dce2e9;
+            border-radius: 12px;
+            margin-bottom: 18px;
+        }
+        label { display: block; font-weight: 600; margin-bottom: 8px; }
+        textarea, select, button { font: inherit; }
+        textarea, select {
+            border: 1px solid #bdc9d6;
+            border-radius: 7px;
+            background: #fff;
+            color: inherit;
+        }
+        textarea { display: block; width: 100%; padding: 12px; min-height: 112px; resize: vertical; }
+        .controls { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin-top: 20px; flex-wrap: wrap; }
+        select { padding: 8px 36px 8px 12px; min-width: 180px; }
+        button {
+            padding: 10px 24px;
+            background: #245caa;
+            border: 1px solid #245caa;
+            border-radius: 7px;
+            color: #fff;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        button:hover:not(:disabled) { background: #194986; }
+        button:disabled { opacity: .6; cursor: wait; }
+        :focus-visible { outline: 3px solid #8bb9ff; outline-offset: 2px; }
+        h2 { font-size: 19px; margin: 0 0 12px; }
+        #answer { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+        #sources { margin: 24px 0 0; border-top: 1px solid #dce2e9; padding-top: 20px; }
+        ul { margin: 0; padding-left: 22px; }
+        a { color: #245caa; overflow-wrap: anywhere; }
+        #status { color: #536274; margin: 0; }
+        #status.error { color: #b42318; }
+        [hidden] { display: none !important; }
+        @media (max-width: 480px) { main { margin: 28px auto; } form, section { padding: 18px; } button { width: 100%; } }
+    </style>
+</head>
+<body>
+<main>
+    <header>
+        <h1>Kubernetes RAG</h1>
+        <p>Диагностика Kubernetes по официальной документации.</p>
+    </header>
+    <form id="question-form">
+        <label for="question">Ваш вопрос</label>
+        <textarea id="question" name="question" placeholder="Например: почему Pod завис в состоянии Pending?"></textarea>
+        <div class="controls">
+            <div>
+                <label for="retriever">Метод поиска</label>
+                <select id="retriever" name="retriever">
+                    <option value="bm25">BM25</option>
+                    <option value="semantic">Семантический</option>
+                </select>
+            </div>
+            <button type="submit" id="submit">Задать вопрос</button>
+        </div>
+    </form>
+    <p id="status" role="status" aria-live="polite" hidden></p>
+    <section id="result" aria-live="polite" hidden>
+        <h2>Ответ</h2>
+        <p id="answer"></p>
+        <div id="sources" hidden>
+            <h2>Источники</h2>
+            <ul id="source-list"></ul>
+        </div>
+    </section>
+</main>
+<script>
+    const form = document.getElementById("question-form");
+    const submit = document.getElementById("submit");
+    const status = document.getElementById("status");
+    const result = document.getElementById("result");
+    const answer = document.getElementById("answer");
+    const sources = document.getElementById("sources");
+    const sourceList = document.getElementById("source-list");
+
+    form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        submit.disabled = true;
+        result.hidden = true;
+        status.hidden = false;
+        status.classList.remove("error");
+        status.textContent = "Поиск документации и генерация ответа…";
+        try {
+            const response = await fetch("/api/ask", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({
+                    question: form.elements.question.value,
+                    retriever: form.elements.retriever.value
+                })
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || "Не удалось получить ответ.");
+
+            answer.textContent = data.answer;
+            sourceList.replaceChildren();
+            for (const source of data.sources) {
+                const item = document.createElement("li");
+                const link = document.createElement("a");
+                link.href = source.url;
+                link.textContent = `[${source.number}] ${source.title}`;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+                item.append(link);
+                sourceList.append(item);
+            }
+            sources.hidden = data.sources.length === 0;
+            result.hidden = false;
+            status.hidden = true;
+        } catch (error) {
+            status.classList.add("error");
+            status.textContent = error.message || "Не удалось подключиться к RAG.";
+        } finally {
+            submit.disabled = false;
+        }
+    });
+</script>
+</body>
+</html>
