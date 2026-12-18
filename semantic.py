@@ -5,8 +5,7 @@ import json
 import math
 from pathlib import Path
 import sys
-from urllib.error import URLError
-from urllib.request import Request, urlopen
+from ollama_client import request_json
 
 
 ROOT = Path(__file__).resolve().parent
@@ -17,24 +16,17 @@ QUERY_INSTRUCTION = "Given a Kubernetes troubleshooting question, retrieve docum
 
 
 def api(path, payload=None):
-    request = Request(
-        OLLAMA + path,
-        data=json.dumps(payload).encode("utf-8") if payload is not None else None,
-        headers={"Content-Type": "application/json"},
-    )
-    try:
-        with urlopen(request, timeout=180) as response:
-            return json.load(response)
-    except URLError as error:
-        raise RuntimeError(f"Ollama {path}: {error}. Check the server and model {MODEL}.") from error
+    return request_json(OLLAMA + path, payload, 180, MODEL)
 
 
 def model_digest():
-    models = api("/api/tags")["models"]
+    models = api("/api/tags").get("models")
+    if not isinstance(models, list):
+        raise RuntimeError("Ollama вернула некорректный список моделей.")
     for model in models:
-        if model["name"] == MODEL:
+        if isinstance(model, dict) and model.get("name") == MODEL and model.get("digest"):
             return model["digest"]
-    raise RuntimeError(f"Run ollama pull {MODEL} first.")
+    raise RuntimeError(f"Модель эмбеддингов не найдена. Выполните ollama pull {MODEL}.")
 
 
 def embed(texts):
@@ -42,10 +34,12 @@ def embed(texts):
     for start in range(0, len(texts), BATCH_SIZE):
         batch = texts[start:start + BATCH_SIZE]
         result = api("/api/embed", {"model": MODEL, "input": batch, "truncate": False})
-        embeddings = result.get("embeddings", [])
-        if len(embeddings) != len(batch):
-            raise RuntimeError("Ollama returned an unexpected number of embeddings.")
+        embeddings = result.get("embeddings")
+        if not isinstance(embeddings, list) or len(embeddings) != len(batch):
+            raise RuntimeError("Ollama вернула неожиданное число эмбеддингов.")
         for vector in embeddings:
+            if not isinstance(vector, list) or any(type(value) not in (int, float) for value in vector):
+                raise RuntimeError("Ollama вернула некорректный эмбеддинг.")
             norm = math.sqrt(sum(value * value for value in vector))
             if not norm or not math.isfinite(norm):
                 raise RuntimeError("Ollama returned an invalid embedding.")
@@ -77,7 +71,7 @@ class SemanticIndex:
             temporary.write_text(json.dumps(self.vectors), encoding="utf-8")
             temporary.replace(self.cache)
 
-    def search_many(self, questions, limit=5):
+    def search_many(self, questions, limit=5, min_score=None):
         inputs = [f"Instruct: {QUERY_INSTRUCTION}\nQuery: {question}" for question in questions]
         results = []
         for query in embed(inputs):
@@ -89,8 +83,11 @@ class SemanticIndex:
             else:
                 scores = [sum(a * b for a, b in zip(query, vector)) for vector in self.vectors]
             ranked = sorted(range(len(scores)), key=lambda index: (-scores[index], index))
-            results.append([self.chunks[index] for index in ranked[:limit]])
+            results.append([
+                self.chunks[index] for index in ranked[:limit]
+                if min_score is None or scores[index] >= min_score
+            ])
         return results
 
-    def search(self, question, limit=4):
-        return self.search_many([question], limit)[0]
+    def search(self, question, limit=4, min_score=None):
+        return self.search_many([question], limit, min_score)[0]
